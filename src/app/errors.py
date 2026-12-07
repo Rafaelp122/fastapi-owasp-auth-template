@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.logging import get_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -120,13 +123,25 @@ def _problem_response(
     )
 
 
+def _sanitize_loc(loc: object) -> list[str | int]:
+    if not isinstance(loc, (list, tuple)):
+        return []
+    return [part if isinstance(part, int) else str(part) for part in cast(Sequence[object], loc)]
+
+
 async def _handle_domain_error(_request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, DomainError):
         raise TypeError(f"Expected DomainError, got {type(exc).__name__}")
+    extra: dict[str, object] = {
+        "event": "domain.error",
+        "error_type": type(exc).__name__,
+        "problem_type": exc.problem_type,
+        "status_code": exc.status_code,
+    }
     if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
-        logger.error("Domain error (%s): %s", exc.problem_type, exc.internal_message)
+        logger.error("Domain error (%s): %s", exc.problem_type, exc.internal_message, extra=extra)
     else:
-        logger.warning("Domain error (%s): %s", exc.problem_type, exc.internal_message)
+        logger.warning("Domain error (%s): %s", exc.problem_type, exc.internal_message, extra=extra)
     headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, RateLimitError) else None
     return _problem_response(
         status_code=exc.status_code,
@@ -140,14 +155,25 @@ async def _handle_domain_error(_request: Request, exc: Exception) -> JSONRespons
 async def _handle_validation_error(_request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, RequestValidationError):
         raise TypeError(f"Expected RequestValidationError, got {type(exc).__name__}")
-    sanitized_errors = [
+    raw_errors = exc.errors()
+    server_errors = [
         {
-            "loc": list(err.get("loc", ())),
+            "loc": _sanitize_loc(err.get("loc")),
+            "type": str(err.get("type", "validation_error")),
             "msg": str(err.get("msg", "Invalid value")),
-            "type": str(err.get("type", "value_error")),
         }
-        for err in exc.errors()
+        for err in raw_errors
     ]
+    logger.warning(
+        "Request validation failed (%d error(s))",
+        len(server_errors),
+        extra={
+            "event": "http.validation_error",
+            "error_type": type(exc).__name__,
+            "validation_errors": server_errors,
+        },
+    )
+    sanitized_errors = [{"loc": _sanitize_loc(err.get("loc"))} for err in raw_errors]
     return _problem_response(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         problem_type="urn:problem:validation-error",
@@ -164,23 +190,45 @@ async def _handle_http_exception(_request: Request, exc: Exception) -> JSONRespo
         title = HTTPStatus(exc.status_code).phrase
     except ValueError:
         title = "HTTP Error"
+    extra: dict[str, object] = {
+        "event": "http.error",
+        "status_code": exc.status_code,
+        "error_type": type(exc).__name__,
+    }
+    if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+        logger.error("HTTP exception %d: %s", exc.status_code, exc.detail, extra=extra)
+        public_detail = "An unexpected error occurred."
+    else:
+        logger.warning("HTTP exception %d: %s", exc.status_code, exc.detail, extra=extra)
+        public_detail = title
     headers = dict(exc.headers) if exc.headers else None
     return _problem_response(
         status_code=exc.status_code,
         problem_type="urn:problem:http-error",
         title=title,
-        detail=str(exc.detail),
+        detail=public_detail,
         headers=headers,
     )
 
 
-async def _handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("Unhandled server error", exc_info=exc)
+async def _handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    req_id = get_request_id() or cast(str | None, getattr(request.state, "request_id", None))
+    logger.exception(
+        "Unhandled server error",
+        exc_info=exc,
+        extra={
+            "event": "http.unhandled_error",
+            "error_type": type(exc).__name__,
+            "request_id": req_id,
+        },
+    )
+    headers = {"X-Request-ID": req_id} if req_id else None
     return _problem_response(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         problem_type="urn:problem:internal-server-error",
         title="Internal Server Error",
         detail="An unexpected error occurred.",
+        headers=headers,
     )
 
 

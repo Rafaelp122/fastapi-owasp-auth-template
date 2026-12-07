@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import time
+import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -14,8 +17,23 @@ from app.config import Settings
 from app.db import create_db_engine, create_session_maker
 from app.errors import register_exception_handlers
 from app.items.routes import items_router
+from app.logging import configure_logging, reset_request_id, set_request_id
+
+logger = logging.getLogger(__name__)
 
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_MAX_REQUEST_ID_LEN = 128
+
+
+def _resolve_request_id(request: Request) -> str:
+    candidate = request.headers.get("x-request-id", "").strip()
+    if (
+        candidate
+        and len(candidate) <= _MAX_REQUEST_ID_LEN
+        and all(32 < ord(ch) < 127 for ch in candidate)
+    ):
+        return candidate
+    return uuid.uuid4().hex
 
 
 class HealthResponse(BaseModel):
@@ -25,7 +43,7 @@ class HealthResponse(BaseModel):
 
 
 class SecurityAndCsrfMiddleware:
-    """Attach OWASP security headers and issue double-submit CSRF cookie on safe requests."""
+    """Attach OWASP security headers, X-Request-ID correlation, access logs, and CSRF cookie."""
 
     def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
         self.app = app
@@ -36,16 +54,23 @@ class SecurityAndCsrfMiddleware:
             await self.app(scope, receive, send)
             return
 
+        request = Request(scope)
         path = str(scope.get("path", ""))
         method = str(scope.get("method", "GET")).upper()
+        request_id = _resolve_request_id(request)
+        scope.setdefault("state", {})["request_id"] = request_id
         should_issue_csrf = (
-            method in _SAFE_HTTP_METHODS
-            and self.settings.csrf_cookie_name not in Request(scope).cookies
+            method in _SAFE_HTTP_METHODS and self.settings.csrf_cookie_name not in request.cookies
         )
+        status_code = 500
+        start = time.perf_counter()
 
         async def send_with_headers(message: Message) -> None:
+            nonlocal status_code
             if message["type"] == "http.response.start":
+                status_code = int(message["status"])
                 headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
@@ -63,12 +88,28 @@ class SecurityAndCsrfMiddleware:
                     headers.append("Set-Cookie", "; ".join(parts))
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        token = set_request_id(request_id)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        finally:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            logger.info(
+                "HTTP request completed",
+                extra={
+                    "event": "http.request",
+                    "method": method,
+                    "path": path,
+                    "status_code": status_code,
+                    "duration_ms": duration_ms,
+                },
+            )
+            reset_request_id(token)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create the configured FastAPI application using native batteries."""
     active_settings = settings or Settings()
+    configure_logging(active_settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:

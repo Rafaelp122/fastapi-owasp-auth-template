@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "staging", "production", "test"] = "development"
+    log_level: str = "INFO"
     database_url: str = "postgresql+asyncpg://auth_user:auth_pass@localhost:5434/auth_db"
     valkey_url: str = "redis://localhost:6381/0"
     secret_key: str = ""

@@ -30,7 +30,15 @@ Em vez de espalhar autenticação por dezenas de arquivos com `RepositoryPort`, 
 | **CSRF & Security Headers** | Verificação explícita double-submit cookie (`csrftoken` assinado com HMAC + header `x-csrftoken` via `secrets.compare_digest`) como dependência `require_csrf` nas rotas mutáveis autenticadas (`/logout`, `/logout-all`, `/password`, `POST/DELETE /items`); middleware ASGI com `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` e `Cache-Control: no-store` em `/api/v1/auth/*` | [`src/app/auth/guards.py`](src/app/auth/guards.py), [`src/app/auth/sessions.py`](src/app/auth/sessions.py), [`src/app/main.py`](src/app/main.py) |
 | **Brute-Force & Rate Limiting (API4)** | Contadores atômicos em script Lua (`INCR`/`EXPIRE`) no Valkey por IP (`/register` e `/login`), por `(IP + hash do e-mail)` no `/login` e por `(user_id + IP)` no `/password` retornando `429` + `Retry-After`; lockout temporário após 5 falhas; `trust_proxy_headers` opt-in | [`src/app/auth/sessions.py`](src/app/auth/sessions.py), [`src/app/auth/service.py`](src/app/auth/service.py), [`src/app/auth/routes.py`](src/app/auth/routes.py) |
 | **Autorização BOLA/IDOR (API1) & BFLA (API5)** | Guard `require_admin` em `/api/v1/admin/users`, isolamento estrito por `owner_id` no slice de exemplo `items/` e paginação limitada (`Query(ge=1, le=100)`, `Query(ge=0)`) em listagens | [`src/app/auth/guards.py`](src/app/auth/guards.py), [`src/app/items/service.py`](src/app/items/service.py), [`src/app/items/routes.py`](src/app/items/routes.py) |
-| **Error Handling & Fail-Fast Config** | Erros internos contextuais (*valor ofensivo + formato esperado*) traduzidos para **RFC 7807** (`application/problem+json`) sem vazar detalhes internos; handlers para `DomainError`, `RequestValidationError` e `HTTPException`; `SECRET_KEY >= 32 bytes` e `COOKIE_SECURE=True` obrigatórios fora de `development` | [`src/app/errors.py`](src/app/errors.py), [`src/app/config.py`](src/app/config.py) |
+| **Error Handling & Fail-Fast Config** | Erros internos contextuais (*valor ofensivo + formato esperado*) traduzidos para **RFC 7807** (`application/problem+json`) sem vazar detalhes internos: `DomainError` expõe apenas `public_detail`; `422` expõe apenas `loc` (sem `msg`/`type`/`ctx` crus do Pydantic); `HTTPException` `4xx` retorna frase HTTP segura e `>= 500`/erros inesperados retornam `"An unexpected error occurred."`; `SECRET_KEY >= 32 bytes` e `COOKIE_SECURE=True` obrigatórios fora de `development` | [`src/app/errors.py`](src/app/errors.py), [`src/app/config.py`](src/app/config.py) |
+| **Structured JSON Logging & Correlation** | Logs estruturados em JSON (`stdlib` `logging` + `json` + `ContextVar`) com correlação `X-Request-ID`, log de acesso HTTP (`method`, `path`, `status_code`, `duration_ms`), eventos de segurança (`auth.*`, `authz.*`, `items.*`) via `email_hash`/`user_id` e redação automática de chaves sensíveis (`password`, `token`, `secret`, `cookie`, `authorization`, `csrf`, `session_id`) | [`src/app/logging.py`](src/app/logging.py), [`src/app/main.py`](src/app/main.py) |
+
+---
+
+## Documentação dos Módulos
+
+* [`docs/auth.md`](docs/auth.md) — Arquitetura de `src/app/auth/`, endpoints, controles OWASP, eventos de log estruturado e sanitização de erros.
+* [`docs/items.md`](docs/items.md) — Arquitetura de `src/app/items/`, isolamento Anti-IDOR por `owner_id`, paginação limitada, logs e erros.
 
 ---
 
@@ -38,15 +46,19 @@ Em vez de espalhar autenticação por dezenas de arquivos com `RepositoryPort`, 
 
 ```text
 .
-├── AGENTS.md                        # Governança enxuta (20 linhas)
+├── AGENTS.md                        # Governança enxuta
 ├── pyproject.toml                   # uv, ruff (FAST/S/ASYNC/B/SIM/UP/I/RUF), basedpyright (strict), pytest
 ├── compose.yaml                     # PostgreSQL 17 (5434) + Valkey 8 (6381)
 ├── alembic/                         # Migrações de schema (users + items)
+├── docs/                            # Documentação modular
+│   ├── auth.md                      # Módulo auth, OWASP, logs e erros
+│   └── items.md                     # Módulo items, Anti-IDOR e paginação
 ├── src/app/
 │   ├── config.py                    # Settings fail-fast fora de development + SettingsDep
 │   ├── db.py                        # SQLAlchemy 2.0 Base, engine/session_maker e SessionDep
-│   ├── errors.py                    # Hierarquia DomainError -> RFC 7807 Problem Details
-│   ├── main.py                      # App FastAPI, lifespan, middleware ASGI de headers/CSRF
+│   ├── errors.py                    # Hierarquia DomainError -> RFC 7807 sanitizado + logs internos
+│   ├── logging.py                   # JsonFormatter, redação de segredos, ContextVar request_id
+│   ├── main.py                      # App FastAPI, lifespan, middleware ASGI (headers/CSRF/X-Request-ID/access log)
 │   ├── auth/
 │   │   ├── models.py                # Role (StrEnum) e User (Base)
 │   │   ├── domain.py                # Regras puras, bounds, SHA-256, decisões rate-limit/lockout
@@ -62,7 +74,8 @@ Em vez de espalhar autenticação por dezenas de arquivos com `RepositoryPort`, 
     ├── conftest.py                  # Fixtures contra Postgres 17 (5434) e Valkey 8 (6381) reais
     ├── test_auth_domain.py          # Testes unitários puros (zero mocks)
     ├── test_auth_owasp.py           # Testes de integração de todos os controles OWASP
-    └── test_authz_idor.py           # Testes de integração BOLA/IDOR e BFLA + paginação
+    ├── test_authz_idor.py           # Testes de integração BOLA/IDOR e BFLA + paginação
+    └── test_logging_and_errors.py   # Testes de JSON logging, redação, X-Request-ID e sanitização RFC 7807
 ```
 
 ---

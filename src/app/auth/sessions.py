@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 from typing import TYPE_CHECKING, Annotated, cast
@@ -21,6 +22,8 @@ from app.errors import AuthError, RateLimitError
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 SESSION_KEY_PREFIX = "auth:sess:"
 
@@ -93,6 +96,16 @@ async def check_rate_limit(
         window_seconds=window_seconds,
     )
     if not decision.allowed:
+        logger.warning(
+            "Rate limit exceeded",
+            extra={
+                "event": "auth.rate_limited",
+                "rate_limit_key": key,
+                "count": count,
+                "limit": limit,
+                "retry_after": decision.retry_after,
+            },
+        )
         msg = (
             f"Rate limit exceeded for key '{key}': count={count}, "
             f"limit={limit}, retry_after={decision.retry_after}s."
@@ -148,6 +161,10 @@ async def authenticate_session(
         payload = SessionPayload.model_validate_json(raw_payload)
     except ValidationError as exc:
         await valkey.delete(sess_key)
+        logger.warning(
+            "Corrupt session payload evicted",
+            extra={"event": "auth.session.corrupt"},
+        )
         raise AuthError(
             f"Corrupt session payload for hash '{token_hash[:12]}...'.",
             public_detail="Authentication required.",
@@ -162,6 +179,13 @@ async def authenticate_session(
     if user is None or not user.is_active or user.session_version != payload.session_version:
         await valkey.delete(sess_key)
         actual_version = user.session_version if user is not None else None
+        logger.warning(
+            "Session invalidated due to missing user, inactive account, or version mismatch",
+            extra={
+                "event": "auth.session.invalidated",
+                "user_id": str(payload.user_id),
+            },
+        )
         msg = (
             f"Session invalidated for user {payload.user_id}: "
             f"payload_version={payload.session_version}, expected={actual_version}."
@@ -175,6 +199,7 @@ async def logout_session(valkey: Redis, *, raw_token: str | None) -> None:
     """Revoke the current session from Valkey."""
     if raw_token:
         await valkey.delete(_session_key(hash_session_token(raw_token)))
+        logger.info("Session logged out", extra={"event": "auth.logout"})
 
 
 async def logout_all_sessions(
@@ -187,6 +212,14 @@ async def logout_all_sessions(
     """Invalidate all sessions for a user by bumping session_version."""
     user.session_version += 1
     await db.commit()
+    logger.info(
+        "All user sessions invalidated",
+        extra={
+            "event": "auth.logout_all",
+            "user_id": str(user.id),
+            "session_version": user.session_version,
+        },
+    )
     await logout_session(valkey, raw_token=raw_token)
 
 

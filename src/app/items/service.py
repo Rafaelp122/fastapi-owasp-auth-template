@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -10,6 +11,8 @@ from app.items.models import Item
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 _MAX_TITLE_CHARS = 200
 
@@ -28,6 +31,10 @@ async def create_item(db: AsyncSession, *, owner_id: UUID, title: str) -> Item:
     db.add(item)
     await db.commit()
     await db.refresh(item)
+    logger.info(
+        "Item created",
+        extra={"event": "items.created", "item_id": str(item.id), "owner_id": str(owner_id)},
+    )
     return item
 
 
@@ -56,6 +63,14 @@ async def get_item(db: AsyncSession, *, owner_id: UUID, item_id: UUID) -> Item:
     result = await db.execute(stmt)
     item = result.scalar_one_or_none()
     if item is None:
+        logger.warning(
+            "Item not found or denied by ownership isolation",
+            extra={
+                "event": "authz.idor_not_found",
+                "item_id": str(item_id),
+                "owner_id": str(owner_id),
+            },
+        )
         raise NotFoundError(f"Item {item_id} not found for owner {owner_id}.")
     return item
 
@@ -65,3 +80,7 @@ async def delete_item(db: AsyncSession, *, owner_id: UUID, item_id: UUID) -> Non
     item = await get_item(db, owner_id=owner_id, item_id=item_id)
     await db.delete(item)
     await db.commit()
+    logger.info(
+        "Item deleted",
+        extra={"event": "items.deleted", "item_id": str(item_id), "owner_id": str(owner_id)},
+    )
