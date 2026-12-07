@@ -41,6 +41,17 @@ Slice vertical responsável por identidade, autenticação OWASP, gerenciamento 
 
 ---
 
+## Decisões, Ordem de Barreiras e Trade-offs
+
+| Operação | Ordem das Barreiras | Efeitos (PostgreSQL & Valkey) | Decisão & Trade-off |
+| :--- | :--- | :--- | :--- |
+| **`POST /register`** | Pydantic `extra="forbid"` + `12..128` UTF-8 bytes → rate limit por IP → `Argon2id` (thread pool) → `INSERT` tratando `IntegrityError`. | Valkey incrementa janela `auth:rl:register:{client_ip}`. PostgreSQL insere `User` (`session_version=1`) apenas se o e-mail for inédito. | Retornar `202 Accepted` idêntico e calcular `Argon2id` antes do `INSERT` elimina enumeração por status ou tempo de resposta; o rate limit por IP contém o custo de CPU em colisões repetidas. |
+| **`POST /login`** | Rate limit IP → rate limit `(IP + email_hash)` → lockout (`auth:lock:{email_hash}`) → lookup `User` → `Argon2id` (ou dummy verify) → limpeza de falhas / criação de sessão. | Postgres apenas lê `User` (ou atualiza hash em rehash automático). Valkey atualiza `auth:rl:login:*`, `auth:fail:{email_hash}`/`auth:lock:{email_hash}` ou grava `auth:sess:{sha256}` + cookie. | Manter contadores e lockout no Valkey evita lock/write contention no Postgres durante ataques de força bruta; o trade-off é a efemeridade do lockout caso o Valkey reinicie sem snapshot. |
+| **Validação & Renovação Deslizante** | `CurrentUserDep` exige cookie → `valkey.get(auth:sess:{sha256})` → se `0 < ttl < session_renew_seconds`, `valkey.expire(...)` → `db.get(User)` → valida `is_active` e `session_version`. | Valkey lê sessão (e renova TTL apenas abaixo do limiar para reduzir writes). Postgres consulta `User` por PK sem bloqueios. | Checar `session_version` no Postgres garante revogação global imediata sem `SCAN`/`DEL` em lote no Valkey; custa 1 lookup simples por PK por request autenticado, evitando tokens revogados ativos. |
+| **`POST /logout-all` & `/password`** | `CurrentUserDep` + `require_csrf` → (em `/password`: rate limit `auth:rl:pwd:{user.id}:{client_ip}`, validação da senha atual, política da nova) → `session_version += 1` → revogação/rotação. | Postgres incrementa `User.session_version` (e grava novo hash em `/password`). Valkey apaga sessão corrente (e emite nova sessão + token CSRF em `/password`). | Rotacionar a sessão em `/password` preserva a navegação do titular que acabou de trocar a senha enquanto invalida todas as demais sessões antigas via `session_version`. |
+
+---
+
 ## Logs Estruturados e Sanitização de Erros
 
 Todos os eventos são emitidos em JSON com `request_id` (via `ContextVar` + `X-Request-ID`) usando apenas `email_hash` e `user_id` — **nunca** senhas, tokens brutos ou cookies (chaves como `password`, `token`, `secret`, `cookie`, `authorization`, `csrf`, `session_id` são redatadas para `"[REDACTED]"` em `JsonFormatter`):

@@ -32,6 +32,13 @@ Slice vertical mínimo de referência para demonstrar isolamento estrito por tit
 
 ---
 
+## Decisões e Trade-offs
+
+- **Filtro por `owner_id` na query vs check em memória:** acoplar `Item.owner_id == owner_id` diretamente no `SELECT`/`DELETE` garante isolamento na camada SQL; devolver `404` uniforme em vez de `403` evita confirmar existência de UUIDs alheios, mantendo o evento `authz.idor_not_found` nos logs para diagnóstico operacional.
+- **Paginação `limit`/`offset` limitada (`1..100`):** simples e sem estado para coleções pequenas/médias sob OWASP API4; em cenários de alto volume por titular, o próximo passo é trocar por cursor/keyset pagination mantendo as mesmas dependências de auth e erro.
+
+---
+
 ## Logs Estruturados e Sanitização de Erros
 
 Eventos emitidos em JSON com `request_id` correlacionado:
