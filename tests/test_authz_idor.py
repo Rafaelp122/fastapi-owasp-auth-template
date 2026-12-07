@@ -134,3 +134,12 @@ async def test_bfla_admin_endpoint_requires_admin_role(
         bad_items_limit = await user_client.get("/api/v1/items?limit=0")
         assert bad_items_limit.status_code == 422
         assert bad_items_limit.headers["content-type"].startswith("application/problem+json")
+
+        for invalid_title in ("", "   ", "x" * 201):
+            bad_item = await user_client.post(
+                "/api/v1/items",
+                json={"title": invalid_title},
+                headers={"x-csrftoken": csrf_user},
+            )
+            assert bad_item.status_code == 422
+            assert bad_item.headers["content-type"].startswith("application/problem+json")

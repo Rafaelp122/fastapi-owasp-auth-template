@@ -48,5 +48,5 @@ Eventos emitidos em JSON com `request_id` correlacionado:
 - `authz.idor_not_found`: emitido em `get_item` (`WARNING`) antes de levantar `NotFoundError(f"Item {item_id} not found for owner {owner_id}.")`.
 
 **Tratamento de erros (`src/app/errors.py`):**
-- Título inválido levanta `ValidationDomainError` (`400`), registrando comprimento/valor ofensivo internamente (`domain.error`) e retornando apenas `"Invalid item title."`.
+- Título inválido (`""`, espaços apenas ou `> 200` chars via `StringConstraints`) gera `422` RFC 7807 sanitizado (`detail="Request validation failed."` com `loc` apenas), registrando os detalhes técnicos internamente (`http.validation_error`).
 - Acesso cruzado ou item ausente levanta `NotFoundError` (`404`), registrando `item_id` e `owner_id` no log interno e retornando apenas `"Resource not found."`.

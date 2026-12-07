@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.errors import NotFoundError, ValidationDomainError
+from app.errors import NotFoundError
 from app.items.models import Item
 
 if TYPE_CHECKING:
@@ -14,20 +14,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_MAX_TITLE_CHARS = 200
-
 
 async def create_item(db: AsyncSession, *, owner_id: UUID, title: str) -> Item:
     """Create an item owned by the authenticated user."""
-    cleaned = title.strip()
-    if not cleaned or len(cleaned) > _MAX_TITLE_CHARS:
-        msg = (
-            f"Item title length is {len(cleaned)} chars for input {title!r}; "
-            f"expected 1..{_MAX_TITLE_CHARS} characters."
-        )
-        raise ValidationDomainError(msg, public_detail="Invalid item title.")
-
-    item = Item(owner_id=owner_id, title=cleaned)
+    item = Item(owner_id=owner_id, title=title)
     db.add(item)
     await db.commit()
     await db.refresh(item)

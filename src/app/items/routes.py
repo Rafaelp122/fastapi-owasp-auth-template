@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.auth.guards import CurrentUserDep, require_csrf
 from app.db import SessionDep
@@ -14,7 +14,7 @@ from app.items import service
 class CreateItemRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    title: str
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class ItemResponse(BaseModel):

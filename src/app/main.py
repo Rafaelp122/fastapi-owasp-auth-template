@@ -3,13 +3,11 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict
-from starlette.datastructures import MutableHeaders
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.auth import sessions
 from app.auth.routes import admin_router, auth_router
@@ -42,70 +40,6 @@ class HealthResponse(BaseModel):
     status: str
 
 
-class SecurityAndCsrfMiddleware:
-    """Attach OWASP security headers, X-Request-ID correlation, access logs, and CSRF cookie."""
-
-    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
-        self.app = app
-        self.settings = settings
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        request = Request(scope)
-        path = str(scope.get("path", ""))
-        method = str(scope.get("method", "GET")).upper()
-        request_id = _resolve_request_id(request)
-        scope.setdefault("state", {})["request_id"] = request_id
-        should_issue_csrf = (
-            method in _SAFE_HTTP_METHODS and self.settings.csrf_cookie_name not in request.cookies
-        )
-        status_code = 500
-        start = time.perf_counter()
-
-        async def send_with_headers(message: Message) -> None:
-            nonlocal status_code
-            if message["type"] == "http.response.start":
-                status_code = int(message["status"])
-                headers = MutableHeaders(scope=message)
-                headers["X-Request-ID"] = request_id
-                headers["X-Content-Type-Options"] = "nosniff"
-                headers["X-Frame-Options"] = "DENY"
-                headers["Referrer-Policy"] = "no-referrer"
-                if path.startswith("/api/v1/auth"):
-                    headers["Cache-Control"] = "no-store"
-                if should_issue_csrf:
-                    token = sessions.generate_csrf_token(self.settings.secret_key)
-                    parts = [
-                        f"{self.settings.csrf_cookie_name}={token}",
-                        "Path=/",
-                        "SameSite=lax",
-                    ]
-                    if self.settings.cookie_secure:
-                        parts.append("Secure")
-                    headers.append("Set-Cookie", "; ".join(parts))
-            await send(message)
-
-        token = set_request_id(request_id)
-        try:
-            await self.app(scope, receive, send_with_headers)
-        finally:
-            duration_ms = round((time.perf_counter() - start) * 1000, 2)
-            logger.info(
-                "HTTP request completed",
-                extra={
-                    "event": "http.request",
-                    "method": method,
-                    "path": path,
-                    "status_code": status_code,
-                    "duration_ms": duration_ms,
-                },
-            )
-            reset_request_id(token)
-
-
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create the configured FastAPI application using native batteries."""
     active_settings = settings or Settings()
@@ -133,7 +67,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = active_settings
     register_exception_handlers(application)
-    application.add_middleware(SecurityAndCsrfMiddleware, settings=active_settings)
+
+    @application.middleware("http")
+    async def security_and_csrf_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        request_id = _resolve_request_id(request)
+        request.state.request_id = request_id
+        should_issue_csrf = (
+            request.method.upper() in _SAFE_HTTP_METHODS
+            and active_settings.csrf_cookie_name not in request.cookies
+        )
+        start = time.perf_counter()
+        status_code = 500
+        token = set_request_id(request_id)
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            if request.url.path.startswith("/api/v1/auth"):
+                response.headers["Cache-Control"] = "no-store"
+            if should_issue_csrf:
+                response.set_cookie(
+                    key=active_settings.csrf_cookie_name,
+                    value=sessions.generate_csrf_token(active_settings.secret_key),
+                    path="/",
+                    httponly=False,
+                    samesite="lax",
+                    secure=active_settings.cookie_secure,
+                )
+            return response
+        finally:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            logger.info(
+                "HTTP request completed",
+                extra={
+                    "event": "http.request",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": status_code,
+                    "duration_ms": duration_ms,
+                },
+            )
+            reset_request_id(token)
 
     @application.get("/api/v1/health", tags=["health"])
     async def health() -> HealthResponse:
