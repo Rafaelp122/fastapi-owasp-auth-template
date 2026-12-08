@@ -12,6 +12,7 @@ from app.db import SessionDep
 from app.errors import ForbiddenError
 
 logger = logging.getLogger(__name__)
+_SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 async def get_current_user(
@@ -72,3 +73,14 @@ async def require_csrf(
             "Double-submit CSRF verification failed (missing or mismatched token).",
             public_detail="CSRF token missing or invalid.",
         )
+
+
+async def require_csrf_on_unsafe_methods(
+    request: Request,
+    current_user: CurrentUserDep,
+    settings: SettingsDep,
+) -> None:
+    """Enforce authenticated session on all requests and CSRF on state-changing HTTP methods."""
+    if request.method.upper() in _SAFE_HTTP_METHODS:
+        return
+    await require_csrf(request, current_user, settings)

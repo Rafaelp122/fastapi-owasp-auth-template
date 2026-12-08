@@ -6,11 +6,12 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from app.auth import sessions
-from app.auth.routes import admin_router, auth_router
+from app.auth.guards import require_csrf_on_unsafe_methods
+from app.auth.routes import admin_router, protected_auth_router, public_auth_router
 from app.config import Settings
 from app.db import create_db_engine, create_session_maker
 from app.errors import register_exception_handlers
@@ -119,9 +120,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> HealthResponse:
         return HealthResponse(status="ok")
 
-    application.include_router(auth_router)
-    application.include_router(admin_router)
-    application.include_router(items_router)
+    protected_router = APIRouter(dependencies=[Depends(require_csrf_on_unsafe_methods)])
+    protected_router.include_router(protected_auth_router)
+    protected_router.include_router(admin_router)
+    protected_router.include_router(items_router)
+
+    application.include_router(public_auth_router)
+    application.include_router(protected_router)
     return application
 
 

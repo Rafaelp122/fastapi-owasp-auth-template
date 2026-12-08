@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from app.auth.guards import CurrentUserDep, require_csrf
+from app.auth.guards import CurrentUserDep
 from app.db import SessionDep
 from app.items import service
 
@@ -31,7 +31,6 @@ items_router = APIRouter(prefix="/api/v1/items", tags=["items"])
 @items_router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_csrf)],
 )
 async def create_item(
     data: CreateItemRequest,
@@ -71,7 +70,6 @@ async def retrieve_item(
 @items_router.delete(
     "/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_csrf)],
 )
 async def remove_item(
     item_id: UUID,

@@ -11,9 +11,9 @@ Slice vertical responsável por identidade, autenticação OWASP, gerenciamento 
 | `models.py` | Persistência SQLAlchemy 2.0 (`users`) e enum de papéis | `Role` (`user`, `admin`), `User` (`email`, `password_hash`, `role`, `is_active`, `session_version`) |
 | `domain.py` | Regras puras (zero I/O), limites OWASP e digests SHA-256 | `SessionPayload`, `RateLimitDecision`, `LockoutDecision`, `normalize_email`, `validate_password_policy`, `hash_session_token`, `hash_identifier`, `evaluate_rate_limit`, `evaluate_lockout` |
 | `sessions.py` | Estado efêmero no Valkey, rate limit Lua atômico e CSRF HMAC | `create_valkey_client`, `ValkeyDep`, `check_rate_limit`, `create_session`, `authenticate_session`, `logout_session`, `logout_all_sessions`, `generate_csrf_token`, `verify_csrf_token` |
-| `guards.py` | Dependências transversais FastAPI de autenticação, BFLA e CSRF | `get_current_user`, `CurrentUserDep`, `require_admin`, `require_csrf` |
+| `guards.py` | Dependências transversais FastAPI de autenticação, BFLA e CSRF | `get_current_user`, `CurrentUserDep`, `require_admin`, `require_csrf`, `require_csrf_on_unsafe_methods` |
 | `service.py` | Casos de uso assíncronos e hashing Argon2id fora do event loop | `register_user`, `login_user`, `change_password`, `list_users` |
-| `routes.py` | Contratos Pydantic v2 (`frozen=True`, `extra="forbid"`), cookies e routers | `auth_router` (`/api/v1/auth`), `admin_router` (`/api/v1/admin`) |
+| `routes.py` | Contratos Pydantic v2 (`frozen=True`, `extra="forbid"`), cookies e routers | `public_auth_router`, `protected_auth_router` (`/api/v1/auth`), `admin_router` (`/api/v1/admin`) |
 
 ---
 

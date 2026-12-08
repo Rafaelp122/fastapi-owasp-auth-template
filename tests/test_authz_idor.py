@@ -37,15 +37,23 @@ async def test_bola_idor_item_isolation_between_users(
 ) -> None:
     _ = clean_state
     async with (
+        app_client(create_app(test_settings)) as anon_client,
         app_client(create_app(test_settings)) as client_a,
         app_client(create_app(test_settings)) as client_b,
     ):
+        assert (await anon_client.get("/api/v1/items")).status_code == 401
+        assert (await anon_client.get("/api/v1/admin/users")).status_code == 401
+
         headers_a = await _register_login_and_csrf(
             client_a, "usera@example.com", "strong-password-123"
         )
         headers_b = await _register_login_and_csrf(
             client_b, "userb@example.com", "strong-password-123"
         )
+
+        # Protected root enforces CSRF on state-changing routes even without per-route Depends.
+        no_csrf = await client_a.post("/api/v1/items", json={"title": "blocked"})
+        assert no_csrf.status_code == 403
 
         created = await client_a.post(
             "/api/v1/items",

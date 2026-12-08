@@ -18,10 +18,10 @@ Slice vertical mínimo de referência para demonstrar isolamento estrito por tit
 
 | Método e Rota | Autenticação / Guards | Status | Descrição |
 | :--- | :--- | :--- | :--- |
-| `POST /api/v1/items` | `CurrentUserDep` + `require_csrf` | `201` | Valida `title` (`1..200` chars após `strip()`) e persiste item vinculado a `current_user.id` |
-| `GET /api/v1/items` | `CurrentUserDep` | `200` | Lista apenas itens do `current_user.id` com paginação limitada (`limit` 1..100, `offset >= 0`) |
-| `GET /api/v1/items/{item_id}` | `CurrentUserDep` | `200` / `404` | Busca item filtrando simultaneamente por `Item.id == item_id` e `Item.owner_id == owner_id` |
-| `DELETE /api/v1/items/{item_id}` | `CurrentUserDep` + `require_csrf` | `204` / `404` | Remove item apenas se pertencer ao `current_user.id` |
+| `POST /api/v1/items` | `protected_router` (`CurrentUserDep` + CSRF) | `201` | Valida `title` (`1..200` chars após `strip()`) e persiste item vinculado a `current_user.id` |
+| `GET /api/v1/items` | `protected_router` (`CurrentUserDep`) | `200` | Lista apenas itens do `current_user.id` com paginação limitada (`limit` 1..100, `offset >= 0`) |
+| `GET /api/v1/items/{item_id}` | `protected_router` (`CurrentUserDep`) | `200` / `404` | Busca item filtrando simultaneamente por `Item.id == item_id` e `Item.owner_id == owner_id` |
+| `DELETE /api/v1/items/{item_id}` | `protected_router` (`CurrentUserDep` + CSRF) | `204` / `404` | Remove item apenas se pertencer ao `current_user.id` |
 
 ---
 

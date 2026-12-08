@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from app.auth import service, sessions
-from app.auth.guards import CurrentUserDep, require_admin, require_csrf
+from app.auth.guards import CurrentUserDep, require_admin
 from app.auth.models import Role
 from app.auth.sessions import ValkeyDep
 from app.config import Settings, SettingsDep
@@ -86,7 +86,8 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
     )
 
 
-auth_router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+public_auth_router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+protected_auth_router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 admin_router = APIRouter(
     prefix="/api/v1/admin",
     tags=["admin"],
@@ -94,7 +95,7 @@ admin_router = APIRouter(
 )
 
 
-@auth_router.post("/register", status_code=status.HTTP_202_ACCEPTED)
+@public_auth_router.post("/register", status_code=status.HTTP_202_ACCEPTED)
 async def register(
     data: RegisterRequest,
     request: Request,
@@ -114,7 +115,7 @@ async def register(
     return MessageResponse(detail="If the account can be created, it is ready to sign in.")
 
 
-@auth_router.post("/login", status_code=status.HTTP_200_OK)
+@public_auth_router.post("/login", status_code=status.HTTP_200_OK)
 async def login(
     data: LoginRequest,
     request: Request,
@@ -138,11 +139,7 @@ async def login(
     return UserResponse.model_validate(user)
 
 
-@auth_router.post(
-    "/logout",
-    status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_csrf)],
-)
+@protected_auth_router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(
     request: Request,
     response: Response,
@@ -155,11 +152,7 @@ async def logout(
     return MessageResponse(detail="Logged out.")
 
 
-@auth_router.post(
-    "/logout-all",
-    status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_csrf)],
-)
+@protected_auth_router.post("/logout-all", status_code=status.HTTP_200_OK)
 async def logout_all(
     request: Request,
     response: Response,
@@ -179,11 +172,7 @@ async def logout_all(
     return MessageResponse(detail="All sessions revoked.")
 
 
-@auth_router.post(
-    "/password",
-    status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_csrf)],
-)
+@protected_auth_router.post("/password", status_code=status.HTTP_200_OK)
 async def change_password(
     data: ChangePasswordRequest,
     request: Request,
@@ -209,7 +198,7 @@ async def change_password(
     return MessageResponse(detail="Password updated.")
 
 
-@auth_router.get("/me")
+@protected_auth_router.get("/me")
 async def me(current_user: CurrentUserDep) -> UserResponse:
     return UserResponse.model_validate(current_user)
 

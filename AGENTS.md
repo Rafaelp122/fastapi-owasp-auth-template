@@ -13,7 +13,7 @@
 
 ## 3. Regras Inegociáveis
 - Zero `RepositoryPort`, `UnitOfWork` Protocol, `InMemoryRepository` ou scripts AST customizados / `tach.toml`.
-- OWASP obrigatório: Argon2id (`pwdlib`), senha 12–128 bytes UTF-8, anti-enumeração timing-safe, sessão opaca via SHA-256 no Valkey + cookie `HttpOnly; SameSite=Lax`, rotação no login, `logout-all` via `session_version`, CSRF double-submit (`csrftoken` + `x-csrftoken`), rate limit Lua (`429` + `Retry-After`) + lockout e Anti-IDOR por `owner_id`.
+- OWASP obrigatório: Argon2id (`pwdlib`), senha 12–128 bytes UTF-8, anti-enumeração timing-safe, sessão opaca via SHA-256 no Valkey + cookie `HttpOnly; SameSite=Lax`, rotação no login, `logout-all` via `session_version`, auth + CSRF **opt-out** na raiz (`protected_router` + `require_csrf_on_unsafe_methods`), rate limit Lua (`429` + `Retry-After`) + lockout e Anti-IDOR por `owner_id`.
 - Erros internos contextuais (valor ofensivo + formato esperado) mapeados para RFC 7807 (`application/problem+json`) sanitizado (422 só `loc`, >=500 genérico); logs JSON em `logging.py` com `X-Request-ID`, eventos `auth.*`/`authz.*`/`items.*` e redação de segredos.
 
 ## 4. Definition of Done
